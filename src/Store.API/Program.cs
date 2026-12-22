@@ -1,8 +1,11 @@
+using Store.API.Items;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.AddItems();
 
 var app = builder.Build();
 
@@ -32,6 +35,8 @@ app.MapGet("/weatherforecast", () =>
         return forecast;
     })
     .WithName("GetWeatherForecast");
+
+app.MapItems();
 
 app.MapGet("/version", () =>
     {
