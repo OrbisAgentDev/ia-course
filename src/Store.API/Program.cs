@@ -3,6 +3,10 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.AddOutputCache(options =>
+{
+    options.AddPolicy("Short", policy => policy.Expire(TimeSpan.FromSeconds(30)));
+});
 
 var app = builder.Build();
 
@@ -13,6 +17,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseOutputCache();
 
 var summaries = new[]
 {
@@ -31,6 +36,7 @@ app.MapGet("/weatherforecast", () =>
             .ToArray();
         return forecast;
     })
+    .CacheOutput("Short")
     .WithName("GetWeatherForecast");
 
 app.MapGet("/version", () =>
@@ -39,6 +45,7 @@ app.MapGet("/version", () =>
         var version = assembly.GetName().Version?.ToString() ?? "unknown";
         return Results.Ok(new { version });
     })
+    .CacheOutput("Short")
     .WithName("GetVersion");
 
 app.Run();
@@ -47,3 +54,5 @@ record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
 {
     public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
 }
+
+public partial class Program;
