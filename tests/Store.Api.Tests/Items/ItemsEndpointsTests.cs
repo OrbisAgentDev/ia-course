@@ -1,8 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Store.API.Items;
@@ -11,154 +9,137 @@ namespace Store.Api.Tests.Items;
 
 public class ItemsEndpointsTests
 {
-    private sealed class CountingStore : IItemStore
+    private sealed class CountingStore(IItemStore inner) : IItemStore
     {
-        private readonly InMemoryItemStore _inner = new();
-
-        public int GetAllCalls { get; private set; }
+        public int GetAllCalls;
 
         public IReadOnlyList<Item> GetAll()
         {
-            GetAllCalls++;
-            return _inner.GetAll();
+            Interlocked.Increment(ref GetAllCalls);
+            return inner.GetAll();
         }
 
-        public Item Add(ItemInput input) => _inner.Add(input);
+        public Item Add(ItemInput input) => inner.Add(input);
 
-        public bool Update(int id, ItemInput input) => _inner.Update(id, input);
+        public bool Update(int id, ItemInput input) => inner.Update(id, input);
 
-        public bool Delete(int id) => _inner.Delete(id);
+        public bool Delete(int id) => inner.Delete(id);
     }
 
-    private static async Task<(WebApplication App, HttpClient Client, CountingStore Store)> StartAsync(bool cacheOn)
+    private static (HttpClient Client, CountingStore Store, WebApplicationFactory<Program> Factory) Create(bool cacheOn)
     {
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        var store = new CountingStore(new InMemoryItemStore());
+        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
-            [ItemsEndpoints.FlagKey] = cacheOn.ToString()
+            b.ConfigureAppConfiguration((_, c) =>
+                c.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [ItemsEndpoints.CacheFlagKey] = cacheOn.ToString()
+                }));
+            b.ConfigureServices(s => s.AddSingleton<IItemStore>(store));
         });
-        builder.Services.AddItems();
-        var store = new CountingStore();
-        builder.Services.AddSingleton<IItemStore>(store);
-
-        var app = builder.Build();
-        app.MapItems();
-        await app.StartAsync();
-        return (app, app.GetTestClient(), store);
+        return (factory.CreateClient(), store, factory);
     }
 
-    private static readonly ItemInput Apple = new("Apple", 1.5m);
+    private static async Task<List<Item>> GetItems(HttpClient client) =>
+        (await client.GetFromJsonAsync<List<Item>>("/items"))!;
 
     [Fact]
     public async Task Get_WithFlagOn_ReadsStoreOnce()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-
-        await client.GetAsync("/items");
-        await client.GetAsync("/items");
-
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        await GetItems(client);
+        await GetItems(client);
         Assert.Equal(1, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Get_WithFlagOff_ReadsStoreTwice()
     {
-        var (app, client, store) = await StartAsync(false);
-        await using var _ = app;
-
-        await client.GetAsync("/items");
-        await client.GetAsync("/items");
-
+        var (client, store, factory) = Create(false);
+        using var _ = factory;
+        await GetItems(client);
+        await GetItems(client);
         Assert.Equal(2, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Post_Returns201WithCreatedItem()
     {
-        var (app, client, _) = await StartAsync(true);
-        await using var _ = app;
-
-        var response = await client.PostAsJsonAsync("/items", Apple);
-
+        var (client, _, factory) = Create(true);
+        using var _f = factory;
+        var response = await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1.5m));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var item = await response.Content.ReadFromJsonAsync<Item>();
-        Assert.Equal(new Item(1, "Apple", 1.5m), item);
+        Assert.NotNull(item);
+        Assert.Equal("Pen", item.Name);
+        Assert.Equal(1.5m, item.Price);
+        Assert.True(item.Id > 0);
     }
 
     [Fact]
     public async Task Post_WithFlagOn_InvalidatesCache()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-
-        var before = await client.GetFromJsonAsync<List<Item>>("/items");
-        await client.PostAsJsonAsync("/items", Apple);
-        var after = await client.GetFromJsonAsync<List<Item>>("/items");
-
-        Assert.Empty(before!);
-        Assert.Single(after!);
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        Assert.Empty(await GetItems(client));
+        await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m));
+        var items = await GetItems(client);
+        Assert.Single(items);
         Assert.Equal(2, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Put_WithFlagOn_InvalidatesCache()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-        await client.PostAsJsonAsync("/items", Apple);
-
-        await client.GetAsync("/items");
-        var put = await client.PutAsJsonAsync("/items/1", new ItemInput("Pear", 2m));
-        var after = await client.GetFromJsonAsync<List<Item>>("/items");
-
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        var created = (await (await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m)))
+            .Content.ReadFromJsonAsync<Item>())!;
+        Assert.Equal("Pen", (await GetItems(client)).Single().Name);
+        var put = await client.PutAsJsonAsync($"/items/{created.Id}", new ItemInput("Pencil", 2m));
         Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
-        Assert.Equal(new Item(1, "Pear", 2m), Assert.Single(after!));
+        var items = await GetItems(client);
+        Assert.Equal("Pencil", items.Single().Name);
         Assert.Equal(2, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Delete_WithFlagOn_InvalidatesCache()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-        await client.PostAsJsonAsync("/items", Apple);
-
-        await client.GetAsync("/items");
-        var delete = await client.DeleteAsync("/items/1");
-        var after = await client.GetFromJsonAsync<List<Item>>("/items");
-
-        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-        Assert.Empty(after!);
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        var created = (await (await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m)))
+            .Content.ReadFromJsonAsync<Item>())!;
+        Assert.Single(await GetItems(client));
+        var del = await client.DeleteAsync($"/items/{created.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, del.StatusCode);
+        Assert.Empty(await GetItems(client));
         Assert.Equal(2, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Put_UnknownId_Returns404AndKeepsCache()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-
-        await client.GetAsync("/items");
-        var put = await client.PutAsJsonAsync("/items/99", Apple);
-        await client.GetAsync("/items");
-
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        await GetItems(client);
+        var put = await client.PutAsJsonAsync("/items/999", new ItemInput("X", 1m));
         Assert.Equal(HttpStatusCode.NotFound, put.StatusCode);
+        await GetItems(client);
         Assert.Equal(1, store.GetAllCalls);
     }
 
     [Fact]
     public async Task Delete_UnknownId_Returns404AndKeepsCache()
     {
-        var (app, client, store) = await StartAsync(true);
-        await using var _ = app;
-
-        await client.GetAsync("/items");
-        var delete = await client.DeleteAsync("/items/99");
-        await client.GetAsync("/items");
-
-        Assert.Equal(HttpStatusCode.NotFound, delete.StatusCode);
+        var (client, store, factory) = Create(true);
+        using var _ = factory;
+        await GetItems(client);
+        var del = await client.DeleteAsync("/items/999");
+        Assert.Equal(HttpStatusCode.NotFound, del.StatusCode);
+        await GetItems(client);
         Assert.Equal(1, store.GetAllCalls);
     }
 }

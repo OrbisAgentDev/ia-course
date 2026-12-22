@@ -1,11 +1,14 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Caching.Memory;
+
+[assembly: InternalsVisibleTo("Store.Api.Tests")]
 
 namespace Store.API.Items;
 
 public static class ItemsEndpoints
 {
+    public const string CacheFlagKey = "Features:ItemsCache";
     public const string CacheKey = "items:all";
-    public const string FlagKey = "Features:ItemsCache";
 
     public static IServiceCollection AddItems(this IServiceCollection services)
     {
@@ -20,13 +23,16 @@ public static class ItemsEndpoints
 
         group.MapGet("/", (IItemStore store, IMemoryCache cache, IConfiguration config) =>
         {
-            if (!config.GetValue<bool>(FlagKey))
+            if (!config.GetValue<bool>(CacheFlagKey))
             {
                 return store.GetAll();
             }
 
-            // No expiry: the entry stays until a write removes it.
-            return cache.GetOrCreate(CacheKey, _ => store.GetAll())!;
+            return cache.GetOrCreate(CacheKey, entry =>
+            {
+                entry.Priority = CacheItemPriority.NeverRemove;
+                return store.GetAll();
+            })!;
         });
 
         group.MapPost("/", (ItemInput input, IItemStore store, IMemoryCache cache) =>
