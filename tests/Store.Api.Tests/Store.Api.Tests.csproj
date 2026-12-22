@@ -18,4 +18,8 @@
         <Using Include="Xunit"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <ProjectReference Include="..\..\src\Store.API\Store.API.csproj"/>
+    </ItemGroup>
+
 </Project>
