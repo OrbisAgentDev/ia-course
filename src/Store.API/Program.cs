@@ -1,8 +1,11 @@
+using Store.API.Items;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+builder.Services.AddItems();
 
 var app = builder.Build();
 
@@ -40,6 +43,8 @@ app.MapGet("/version", () =>
         return Results.Ok(new { version });
     })
     .WithName("GetVersion");
+
+app.MapItems();
 
 app.Run();
 
