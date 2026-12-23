@@ -19,3 +19,7 @@ Every read hits the store. Reads always see the latest writes.
 ## Future
 
 If caching is needed again, use a shared cache (Redis through Aspire) rather than an in-process one.
+
+## Update (KNO-15)
+
+KNO-15 explicitly requested an in-memory cache for `GET /items` again. It is a write-through `CachingItemStore` decorator (`Items/Infrastructure`) over the backing store, with no flag. Writes update the store first and then the cache, so readers see them immediately. It remains single-instance only; the Redis recommendation above still applies if the API is scaled out.

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Store.API.Items.Infrastructure;
 
 [assembly: InternalsVisibleTo("Store.Api.Tests")]
 
@@ -6,9 +7,13 @@ namespace Store.API.Items;
 
 public static class ItemsEndpoints
 {
+    internal const string BackingStoreKey = "items-backing-store";
+
     public static IServiceCollection AddItems(this IServiceCollection services)
     {
-        services.AddSingleton<IItemStore, InMemoryItemStore>();
+        services.AddKeyedSingleton<IItemStore, InMemoryItemStore>(BackingStoreKey);
+        services.AddSingleton<IItemStore>(sp =>
+            new CachingItemStore(sp.GetRequiredKeyedService<IItemStore>(BackingStoreKey)));
         return services;
     }
 
