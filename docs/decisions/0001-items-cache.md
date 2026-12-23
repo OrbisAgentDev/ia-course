@@ -1,17 +1,21 @@
-# 0001: Cache for /items
+# 0001: Cache for /items (removed)
+
+## Status
+
+Superseded. The in-memory cache for `/items` was removed in KNO-14.
 
 ## Context
 
-`/items` is being brought back to Store.API. It was removed when KNO-8 was reverted, and that revert was a test. Readers must see changes as soon as data is written.
+KNO-11 added an in-process cache (`IMemoryCache`) for `GET /items`, behind the `Features:ItemsCache` flag (off by default). It only works for a single API instance, and readers must see writes immediately.
 
 ## Decision
 
-The cache is in-process (`IMemoryCache`), with one copy per API instance. Entries never expire on a timer. Any successful POST, PUT or DELETE on `/items` removes the cached list before responding. Caching is behind the `Features:ItemsCache` flag, which is off by default.
+Remove the cache, the flag and the `IMemoryCache` registration. `GET /items` reads the store directly.
 
 ## Consequences
 
-This design works for a single instance only. With more than one API instance, each copy goes stale independently. Items are kept in memory, so they are lost on restart.
+Every read hits the store. Reads always see the latest writes.
 
 ## Future
 
-Move to a shared cache (Redis through Aspire) before the API runs as more than one instance. That is wanted, but not in the near future.
+If caching is needed again, use a shared cache (Redis through Aspire) rather than an in-process one.
