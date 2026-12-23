@@ -10,6 +10,8 @@ public class ItemsEndpointsTests
 {
     private sealed class CountingStore(IItemStore inner) : IItemStore
     {
+        public IItemStore Inner => inner;
+
         public int GetAllCalls;
 
         public IReadOnlyList<Item> GetAll()
@@ -30,7 +32,7 @@ public class ItemsEndpointsTests
         var store = new CountingStore(new InMemoryItemStore());
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
-            b.ConfigureServices(s => s.AddSingleton<IItemStore>(store));
+            b.ConfigureServices(s => s.AddKeyedSingleton<IItemStore>(ItemsEndpoints.BackingStoreKey, store));
         });
         return (factory.CreateClient(), store, factory);
     }
@@ -61,7 +63,34 @@ public class ItemsEndpointsTests
         await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m));
         var items = await GetItems(client);
         Assert.Single(items);
-        Assert.Equal(2, store.GetAllCalls);
+        Assert.Equal(1, store.GetAllCalls);
+    }
+
+    [Fact]
+    public async Task Get_ServedFromCache_DoesNotCallStoreAndIsIdentical()
+    {
+        var (client, store, factory) = Create();
+        using var _ = factory;
+        await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m));
+        var first = await client.GetStringAsync("/items");
+        var calls = store.GetAllCalls;
+        var second = await client.GetStringAsync("/items");
+        Assert.Equal(first, second);
+        Assert.Equal(calls, store.GetAllCalls);
+    }
+
+    [Fact]
+    public async Task Post_StoresInStoreAndCache_NextGetSkipsStore()
+    {
+        var (client, store, factory) = Create();
+        using var _ = factory;
+        Assert.Empty(await GetItems(client));
+        var calls = store.GetAllCalls;
+        await client.PostAsJsonAsync("/items", new ItemInput("Pen", 1m));
+        Assert.Equal(calls, store.GetAllCalls);
+        Assert.Single(await GetItems(client));
+        Assert.Equal(calls, store.GetAllCalls);
+        Assert.Single(store.Inner.GetAll());
     }
 
     [Fact]
@@ -76,7 +105,7 @@ public class ItemsEndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
         var items = await GetItems(client);
         Assert.Equal("Pencil", items.Single().Name);
-        Assert.Equal(2, store.GetAllCalls);
+        Assert.Equal(1, store.GetAllCalls);
     }
 
     [Fact]
@@ -90,6 +119,6 @@ public class ItemsEndpointsTests
         var del = await client.DeleteAsync($"/items/{created.Id}");
         Assert.Equal(HttpStatusCode.NoContent, del.StatusCode);
         Assert.Empty(await GetItems(client));
-        Assert.Equal(2, store.GetAllCalls);
+        Assert.Equal(1, store.GetAllCalls);
     }
 }
